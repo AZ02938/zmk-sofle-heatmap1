@@ -6,9 +6,6 @@ manifest:
       url-base: https://github.com/GPeye
     - name: englmaxi
       url-base: https://github.com/englmaxi
-    - name: M165437
-      url-base: https://github.com/M165437
-
     - name: mctechnology17
       url-base: https://github.com/mctechnology17
   projects:
@@ -51,9 +48,6 @@ manifest:
     - name: zmk-dongle-display
       remote: englmaxi
       revision: v0.3
-    - name: nice-view-gem
-      remote: M165437
-      revision: v0.3.0
     - name: zmk-nice-oled
       remote: mctechnology17
       revision: main
