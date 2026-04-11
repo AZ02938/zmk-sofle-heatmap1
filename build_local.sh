@@ -245,39 +245,51 @@ if ! command -v "$RUNTIME" &>/dev/null; then
   exit 1
 fi
 
-# Apply patches from patches/ directory to west-managed repos.
+# Apply patches from patches/<target>/ directories to west-managed repos.
+# Each subdirectory name corresponds to a west project directory (e.g., zmk, zmk-nice-oled).
 # Patches are applied idempotently — already-applied patches are skipped.
 apply_patches() {
-  local patch_dir="./patches"
-  if [ ! -d "$patch_dir" ] || [ -z "$(ls -A "$patch_dir"/*.patch 2>/dev/null)" ]; then
+  local patch_root="./patches"
+  if [ ! -d "$patch_root" ]; then
     return 0
   fi
 
-  log_info "Applying patches from ${patch_dir}/..."
-  for patch_file in "$patch_dir"/*.patch; do
-    local patch_name
-    patch_name=$(basename "$patch_file")
+  local found_patches=0
+  for target_dir_path in "$patch_root"/*/; do
+    [ -d "$target_dir_path" ] || continue
+    local target
+    target=$(basename "$target_dir_path")
+    local patches=("$target_dir_path"*.patch)
+    [ -e "${patches[0]}" ] || continue
+    found_patches=1
 
-    # Determine target directory from the patch (git diff paths start with a/ and b/)
-    # For zmk patches, apply in the zmk/ directory
-    local target_dir="./zmk"
-    if [ ! -d "$target_dir" ]; then
-      log_warning "Target directory $target_dir not found, skipping $patch_name"
+    if [ ! -d "./$target" ]; then
+      log_warning "Target directory ./$target not found, skipping patches in $target/"
       continue
     fi
 
-    # Check if already applied (reverse-apply test)
-    if $COMMAND git -C "$target_dir" apply --reverse --check "/zmk/$patch_file" 2>/dev/null; then
-      log_info "  ✓ $patch_name (already applied)"
-    else
-      if $COMMAND git -C "$target_dir" apply "/zmk/$patch_file"; then
-        log_info "  ✓ $patch_name (applied)"
+    log_info "Applying patches to $target/..."
+    for patch_file in "${patches[@]}"; do
+      local patch_name
+      patch_name=$(basename "$patch_file")
+
+      # Check if already applied (reverse-apply test)
+      if $COMMAND git -C "./$target" apply --reverse --check "/zmk/$patch_file" 2>/dev/null; then
+        log_info "  ✓ $patch_name (already applied)"
       else
-        log_error "  ✗ $patch_name (failed to apply)"
-        return 1
+        if $COMMAND git -C "./$target" apply "/zmk/$patch_file"; then
+          log_info "  ✓ $patch_name (applied)"
+        else
+          log_error "  ✗ $patch_name (failed to apply)"
+          return 1
+        fi
       fi
-    fi
+    done
   done
+
+  if [ $found_patches -eq 0 ]; then
+    return 0
+  fi
 }
 
 # Initialize the repo

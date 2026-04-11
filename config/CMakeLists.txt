@@ -1,5 +1,5 @@
-# Make config/include/ available globally so the patched rgb_underglow.c
-# can find rgb_perkey_map.h and other custom headers.
+# Make config/include/ available globally so the patched ZMK source
+# can find our headers (rgb_perkey_map.h, peripheral_layer_state.h).
 zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 if(CONFIG_CUSTOM_RGB_PERKEY OR CONFIG_CUSTOM_RGB_HEATMAP)
@@ -16,4 +16,16 @@ endif()
 
 if(CONFIG_CUSTOM_RGB_HEATMAP)
   zephyr_library_sources(src/rgb_heatmap.c)
+endif()
+
+if(CONFIG_SPLIT_LAYER_STATE_SYNC)
+  if(NOT TARGET custom_rgb)
+    zephyr_library_named(custom_rgb)
+    zephyr_library_include_directories(
+      ${APPLICATION_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+  endif()
+  zephyr_library_sources(src/peripheral_layer_state.c)
+  zephyr_library_sources(src/peripheral_layer_event.c)
 endif()

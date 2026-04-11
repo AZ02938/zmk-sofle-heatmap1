@@ -18,9 +18,16 @@
 
 #if (!IS_ENABLED(CONFIG_ZMK_SPLIT) || IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
 #include <zmk/keymap.h>
-#define HAS_LAYER_STATE 1
+#define HAS_LOCAL_LAYER_STATE 1
 #else
-#define HAS_LAYER_STATE 0
+#define HAS_LOCAL_LAYER_STATE 0
+#endif
+
+#if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC) && !HAS_LOCAL_LAYER_STATE
+#include "peripheral_layer_state.h"
+#define HAS_SYNCED_LAYER_STATE 1
+#else
+#define HAS_SYNCED_LAYER_STATE 0
 #endif
 
 static inline struct led_rgb scale_brt(struct led_rgb c) {
@@ -33,8 +40,10 @@ static inline struct led_rgb scale_brt(struct led_rgb c) {
 
 void rgb_effect_perkey(struct led_rgb *pixels, size_t num_pixels) {
     uint8_t layer = 0;
-#if HAS_LAYER_STATE
+#if HAS_LOCAL_LAYER_STATE
     layer = zmk_keymap_highest_layer_active();
+#elif HAS_SYNCED_LAYER_STATE
+    layer = peripheral_layer_index();
 #endif
 
     if (layer >= PERKEY_MAX_LAYERS || !perkey_layers[layer].active) {

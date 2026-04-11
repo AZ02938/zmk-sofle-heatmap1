@@ -34,3 +34,13 @@ config CUSTOM_RGB_HEATMAP_BUMP
     depends on CUSTOM_RGB_HEATMAP
     default 32
     range 1 255
+
+config SPLIT_LAYER_STATE_SYNC
+    bool "Sync active layer index and name from central to peripherals"
+    depends on ZMK_SPLIT
+    default y if CUSTOM_RGB_PERKEY
+    help
+      Sends the active layer index and display name from the central half
+      to all peripherals via BLE. Enables the per-key layer color effect
+      to show correct colors on the peripheral, and makes the layer name
+      available for display widgets.
