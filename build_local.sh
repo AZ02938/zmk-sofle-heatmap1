@@ -13,6 +13,7 @@
 #   - Incremental builds for faster development
 #   - Clean management (build artifacts or full dependencies)
 #   - Auto-generated .gitignore from west.yml
+#   - ccache integration for faster repeated/multi-target builds
 #   - Build artifact copying with timestamping
 #
 # Quick Start:
@@ -27,8 +28,11 @@ set -euo pipefail
 # Configuration
 RUNTIME="${RUNTIME:-podman}" # Could be docker or podman
 IMG="${ZMK_IMAGE:-docker.io/zmkfirmware/zmk-build-arm:4.1-branch}"
+CCACHE_DIR="${CCACHE_DIR:-${HOME}/.cache/zmk-ccache}"
+mkdir -p "$CCACHE_DIR"
 ENV="-e CMAKE_PREFIX_PATH=/zmk/zephyr:${CMAKE_PREFIX_PATH:-}"
-COMMAND="$RUNTIME run --rm --workdir /zmk -v $(pwd):/zmk -v /tmp:/temp $ENV $IMG"
+ENV="$ENV -e CCACHE_DIR=/cache -e CMAKE_C_COMPILER_LAUNCHER=ccache -e CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+COMMAND="$RUNTIME run --rm --workdir /zmk -v $(pwd):/zmk -v /tmp:/temp -v ${CCACHE_DIR}:/cache $ENV $IMG"
 BUILD_CONFIG="${BUILD_CONFIG:-build.yaml}"
 INCREMENTAL="${INCREMENTAL:-false}" # Set to true to skip -p (pristine) flag for faster incremental builds
 
@@ -245,14 +249,14 @@ fi
 init() {
   log_info "Initializing repository..."
   $COMMAND west init -l config
-  $COMMAND west update
+  $COMMAND west update -o=--depth=1 -n
   log_info "Initialization complete."
 }
 
 # Update the repo
 update() {
   log_info "Updating repository..."
-  $COMMAND west update
+  $COMMAND west update -o=--depth=1 -n
   log_info "Update complete."
 }
 
@@ -498,6 +502,7 @@ Environment Variables:
   ZMK_IMAGE       ZMK build image (default: docker.io/zmkfirmware/zmk-build-arm:4.1-branch)
   BUILD_CONFIG    Build configuration file (default: build.yaml)
   INCREMENTAL     Skip pristine builds for faster rebuilds (default: false)
+  CCACHE_DIR      ccache directory for build caching (default: ~/.cache/zmk-ccache)
 
 Examples:
   $0 list                                       # List all available targets

@@ -15,7 +15,39 @@ manifest:
     - name: zmk
       remote: zmkfirmware
       revision: v0.3
-      import: app/west.yml
+      import:
+        file: app/west.yml
+        # Only nRF52840 (nice_nano_v2) is used — skip everything else
+        name-blocklist:
+          # HALs for other chip vendors
+          - hal_ambiq
+          - hal_atmel
+          - hal_espressif
+          - hal_ethos_u
+          - hal_gigadevice
+          - hal_intel
+          - hal_nuvoton
+          - hal_quicklogic
+          - hal_renesas
+          - hal_rpi_pico
+          - hal_stm32
+          - hal_telink
+          - hal_wurthelektronik
+          # Unused libraries and frameworks
+          - acpica
+          - canopennode
+          - cmsis-dsp
+          - cmsis-nn
+          - fatfs
+          - liblc3
+          - libmetal
+          - nrf_hw_models
+          - open-amp
+          - trusted-firmware-a
+          - uoscore-uedhoc
+          # Unused debug modules
+          - mipi-sys-t
+          - percepio
     - name: zmk-dongle-display
       remote: englmaxi
       revision: v0.3
