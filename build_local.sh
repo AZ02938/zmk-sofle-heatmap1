@@ -245,11 +245,47 @@ if ! command -v "$RUNTIME" &>/dev/null; then
   exit 1
 fi
 
+# Apply patches from patches/ directory to west-managed repos.
+# Patches are applied idempotently — already-applied patches are skipped.
+apply_patches() {
+  local patch_dir="./patches"
+  if [ ! -d "$patch_dir" ] || [ -z "$(ls -A "$patch_dir"/*.patch 2>/dev/null)" ]; then
+    return 0
+  fi
+
+  log_info "Applying patches from ${patch_dir}/..."
+  for patch_file in "$patch_dir"/*.patch; do
+    local patch_name
+    patch_name=$(basename "$patch_file")
+
+    # Determine target directory from the patch (git diff paths start with a/ and b/)
+    # For zmk patches, apply in the zmk/ directory
+    local target_dir="./zmk"
+    if [ ! -d "$target_dir" ]; then
+      log_warning "Target directory $target_dir not found, skipping $patch_name"
+      continue
+    fi
+
+    # Check if already applied (reverse-apply test)
+    if $COMMAND git -C "$target_dir" apply --reverse --check "/zmk/$patch_file" 2>/dev/null; then
+      log_info "  ✓ $patch_name (already applied)"
+    else
+      if $COMMAND git -C "$target_dir" apply "/zmk/$patch_file"; then
+        log_info "  ✓ $patch_name (applied)"
+      else
+        log_error "  ✗ $patch_name (failed to apply)"
+        return 1
+      fi
+    fi
+  done
+}
+
 # Initialize the repo
 init() {
   log_info "Initializing repository..."
   $COMMAND west init -l config
   $COMMAND west update -o=--depth=1 -n
+  apply_patches
   log_info "Initialization complete."
 }
 
@@ -257,6 +293,7 @@ init() {
 update() {
   log_info "Updating repository..."
   $COMMAND west update -o=--depth=1 -n
+  apply_patches
   log_info "Update complete."
 }
 
@@ -302,6 +339,9 @@ check_init() {
     log_info "Running west update to fetch missing projects..."
     update
   fi
+
+  # Always ensure patches are applied (idempotent)
+  apply_patches
 }
 
 # Verify build artifact exists

@@ -1,0 +1,95 @@
+diff --git a/app/Kconfig b/app/Kconfig
+index 6b4e3509..62a46f8a 100644
+--- a/app/Kconfig
++++ b/app/Kconfig
+@@ -323,7 +323,7 @@ config ZMK_RGB_UNDERGLOW_SPD_START
+ 
+ config ZMK_RGB_UNDERGLOW_EFF_START
+     int "RGB underglow start effect int value related to the effect enum list"
+-    range 0 3
++    range 0 5
+ 
+ config ZMK_RGB_UNDERGLOW_ON_START
+     bool "RGB underglow starts on by default"
+diff --git a/app/src/rgb_underglow.c b/app/src/rgb_underglow.c
+index 3453fb44..3c19818f 100644
+--- a/app/src/rgb_underglow.c
++++ b/app/src/rgb_underglow.c
+@@ -28,6 +28,18 @@
+ 
+ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+ 
++/* Custom RGB effects — implemented in config module, called from the tick loop. */
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_PERKEY)
++extern void rgb_effect_perkey(struct led_rgb *pixels, size_t num_pixels);
++#endif
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_HEATMAP)
++extern void rgb_effect_heatmap(struct led_rgb *pixels, size_t num_pixels);
++extern void rgb_heatmap_start(void);
++extern void rgb_heatmap_stop(void);
++/* Called by rgb_heatmap.c to check if its effect is currently selected. */
++bool rgb_heatmap_is_active(void);
++#endif
++
+ #if !DT_HAS_CHOSEN(zmk_underglow)
+ 
+ #error "A zmk,underglow chosen node must be declared"
+@@ -49,6 +61,12 @@ enum rgb_underglow_effect {
+     UNDERGLOW_EFFECT_BREATHE,
+     UNDERGLOW_EFFECT_SPECTRUM,
+     UNDERGLOW_EFFECT_SWIRL,
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_PERKEY)
++    UNDERGLOW_EFFECT_PERKEY,
++#endif
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_HEATMAP)
++    UNDERGLOW_EFFECT_HEATMAP,
++#endif
+     UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
+ };
+ 
+@@ -189,6 +207,16 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
+     case UNDERGLOW_EFFECT_SWIRL:
+         zmk_rgb_underglow_effect_swirl();
+         break;
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_PERKEY)
++    case UNDERGLOW_EFFECT_PERKEY:
++        rgb_effect_perkey(pixels, STRIP_NUM_PIXELS);
++        break;
++#endif
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_HEATMAP)
++    case UNDERGLOW_EFFECT_HEATMAP:
++        rgb_effect_heatmap(pixels, STRIP_NUM_PIXELS);
++        break;
++#endif
+     }
+ 
+     int err = led_strip_update_rgb(led_strip, pixels, STRIP_NUM_PIXELS);
+@@ -348,6 +376,12 @@ int zmk_rgb_underglow_off(void) {
+     return zmk_rgb_underglow_save_state();
+ }
+ 
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_HEATMAP)
++bool rgb_heatmap_is_active(void) {
++    return state.on && state.current_effect == UNDERGLOW_EFFECT_HEATMAP;
++}
++#endif
++
+ int zmk_rgb_underglow_calc_effect(int direction) {
+     return (state.current_effect + UNDERGLOW_EFFECT_NUMBER + direction) % UNDERGLOW_EFFECT_NUMBER;
+ }
+@@ -360,6 +394,15 @@ int zmk_rgb_underglow_select_effect(int effect) {
+         return -EINVAL;
+     }
+ 
++#if IS_ENABLED(CONFIG_CUSTOM_RGB_HEATMAP)
++    if (state.current_effect == UNDERGLOW_EFFECT_HEATMAP && effect != UNDERGLOW_EFFECT_HEATMAP) {
++        rgb_heatmap_stop();
++    }
++    if (effect == UNDERGLOW_EFFECT_HEATMAP && state.current_effect != UNDERGLOW_EFFECT_HEATMAP) {
++        rgb_heatmap_start();
++    }
++#endif
++
+     state.current_effect = effect;
+     state.animation_step = 0;
+ 

@@ -120,7 +120,7 @@
         spi-max-frequency = <4000000>;
 
         /* WS2812 */
-        chain-length = <7>; /* 6 keys have underglow at the moment */
+        chain-length = <29>; /* per-key LEDs: 6×4 rows + 5 bottom (no encoder/joystick LED) */
         spi-one-frame = <0x70>;
         spi-zero-frame = <0x40>;
 
