@@ -2,19 +2,16 @@
  * Copyright (c) 2026 Jan Lienemann
  * SPDX-License-Identifier: MIT
  *
- * Per-key layer color RGB effect.
+ * Per-column layer color RGB effect.
  *
- * Called by the standard RGB underglow tick when this effect is selected.
- * Uses led_mapping.h to translate between matrix positions and LED strip
- * indices (the wiring order differs between halves and doesn't match the
- * matrix transform order).
+ * 7 underglow LEDs per half, one per column. Colors defined directly
+ * per LED strip position in rgb_perkey_map.h — no position mapping needed.
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/led_strip.h>
 
 #include "rgb_perkey_map.h"
-#include "led_mapping.h"
 
 #if (!IS_ENABLED(CONFIG_ZMK_SPLIT) || IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
 #include <zmk/keymap.h>
@@ -56,17 +53,11 @@ void rgb_effect_perkey(struct led_rgb *pixels, size_t num_pixels) {
     const struct perkey_layer_config *cfg = &perkey_layers[layer];
 
     if (cfg->per_led != NULL) {
-        /* Per-key colors: map each LED strip index to its matrix position. */
         for (size_t i = 0; i < num_pixels; i++) {
-            uint8_t pos = (i < LEDS_PER_HALF) ? led_to_position[i] : NO_LED;
-            if (pos != NO_LED && pos < NUM_MATRIX_POSITIONS) {
-                pixels[i] = scale_brt(cfg->per_led[pos]);
-            } else {
-                pixels[i] = (struct led_rgb){0};
-            }
+            pixels[i] = (i < PERKEY_NUM_LEDS) ? scale_brt(cfg->per_led[i])
+                                               : (struct led_rgb){0};
         }
     } else {
-        /* Uniform color for all LEDs. */
         struct led_rgb color = scale_brt(cfg->color);
         for (size_t i = 0; i < num_pixels; i++) {
             pixels[i] = color;

@@ -4,11 +4,8 @@
  *
  * Heatmap RGB effect.
  *
- * Called by the standard RGB underglow tick when this effect is selected.
- * Tracks keypress frequency per key position. Recently pressed keys glow
- * red (hot), fading through blue to dark (cold). Resets on boot.
- *
- * Uses led_mapping.h for matrix position <-> LED strip index translation.
+ * 7 underglow LEDs per half, one per column. Key presses add heat to the
+ * column's LED. Heat from all keys in a column is aggregated (max).
  */
 
 #include <string.h>
@@ -21,14 +18,9 @@
 
 #include "led_mapping.h"
 
-#define KEYS_PER_ROW 13
-
 static uint8_t key_heat[NUM_MATRIX_POSITIONS];
 
-/* Forward declaration so the event listener can check current mode. */
 bool rgb_heatmap_is_active(void);
-
-/* --- Brightness --- */
 
 static inline struct led_rgb scale_brt(struct led_rgb c) {
     uint8_t pct = CONFIG_CUSTOM_RGB_BRT_MAX;
@@ -38,14 +30,22 @@ static inline struct led_rgb scale_brt(struct led_rgb c) {
     return c;
 }
 
-/* --- Render (called by rgb_underglow tick) --- */
-
 void rgb_effect_heatmap(struct led_rgb *pixels, size_t num_pixels) {
-    for (size_t i = 0; i < num_pixels; i++) {
-        /* Map LED strip index to matrix position. */
-        uint8_t pos = (i < LEDS_PER_HALF) ? led_to_position[i] : NO_LED;
-        uint8_t h = (pos != NO_LED && pos < NUM_MATRIX_POSITIONS) ? key_heat[pos] : 0;
+    uint8_t led_heat[num_pixels];
+    memset(led_heat, 0, sizeof(led_heat));
 
+    for (uint32_t k = 0; k < NUM_MATRIX_POSITIONS; k++) {
+        if (key_heat[k] == 0) {
+            continue;
+        }
+        uint8_t led = position_to_led(k);
+        if (led != NO_LED && led < num_pixels && key_heat[k] > led_heat[led]) {
+            led_heat[led] = key_heat[k];
+        }
+    }
+
+    for (size_t i = 0; i < num_pixels; i++) {
+        uint8_t h = led_heat[i];
         if (h == 0) {
             pixels[i] = (struct led_rgb){.r = 0, .g = 0, .b = 0};
         } else {
@@ -60,7 +60,7 @@ void rgb_effect_heatmap(struct led_rgb *pixels, size_t num_pixels) {
     }
 }
 
-/* --- Decay timer --- */
+/* --- Decay --- */
 
 static void heatmap_decay_work_handler(struct k_work *work) {
     for (uint32_t i = 0; i < NUM_MATRIX_POSITIONS; i++) {
@@ -90,7 +90,7 @@ void rgb_heatmap_stop(void) {
     k_timer_stop(&heatmap_decay_timer);
 }
 
-/* --- Neighbor heating (QMK-style heat spread) --- */
+/* --- Neighbor heating --- */
 
 static void add_heat(uint32_t pos, uint8_t amount) {
     if (pos >= NUM_MATRIX_POSITIONS) {
@@ -111,41 +111,34 @@ static void heat_with_neighbors(uint32_t position, uint8_t bump) {
         return;
     }
 
-    /* Horizontal neighbors: only within the same half (don't cross the middle). */
-    uint8_t col = position % KEYS_PER_ROW;
+    uint8_t col = position % 13;
     if (col > 0 && col != 6) {
         add_heat(position - 1, neighbor_bump);
     }
-    if (col < KEYS_PER_ROW - 1 && col != 5) {
+    if (col < 12 && col != 5) {
         add_heat(position + 1, neighbor_bump);
     }
-
-    /* Vertical neighbors (±1 row). */
-    if (position >= KEYS_PER_ROW) {
-        add_heat(position - KEYS_PER_ROW, neighbor_bump);
+    if (position >= 13) {
+        add_heat(position - 13, neighbor_bump);
     }
-    if (position + KEYS_PER_ROW < NUM_MATRIX_POSITIONS) {
-        add_heat(position + KEYS_PER_ROW, neighbor_bump);
+    if (position + 13 < NUM_MATRIX_POSITIONS) {
+        add_heat(position + 13, neighbor_bump);
     }
 }
 
-/* --- Event listener: key presses --- */
+/* --- Event listener --- */
 
 static int heatmap_event_listener(const zmk_event_t *eh) {
     const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
     if (ev == NULL || !ev->state || !rgb_heatmap_is_active()) {
         return ZMK_EV_EVENT_BUBBLE;
     }
-
-    /* Only track keys pressed on this half — ignore forwarded remote keys. */
     if (ev->source != ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL) {
         return ZMK_EV_EVENT_BUBBLE;
     }
-
     if (ev->position < NUM_MATRIX_POSITIONS) {
         heat_with_neighbors(ev->position, CONFIG_CUSTOM_RGB_HEATMAP_BUMP);
     }
-
     return ZMK_EV_EVENT_BUBBLE;
 }
 
