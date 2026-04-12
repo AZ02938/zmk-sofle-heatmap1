@@ -268,17 +268,23 @@ apply_patches() {
       continue
     fi
 
+    # Reset any leftover modifications (e.g. from a previous patch run)
+    # before applying patches cleanly.
+    git -C "./$target" checkout -- . 2>/dev/null
+
     log_info "Applying patches to $target/..."
     for patch_file in "${patches[@]}"; do
       local patch_name
       patch_name=$(basename "$patch_file")
+      local abs_patch
+      abs_patch="$(pwd)/$patch_file"
 
-      # Check if already applied (reverse-apply test)
-      if $COMMAND git -C "./$target" apply --reverse --check "/zmk/$patch_file" 2>/dev/null; then
-        log_info "  ✓ $patch_name (already applied)"
+      if git -C "./$target" apply --check "$abs_patch" 2>/dev/null; then
+        git -C "./$target" apply "$abs_patch"
+        log_info "  ✓ $patch_name (applied)"
       else
-        if $COMMAND git -C "./$target" apply "/zmk/$patch_file"; then
-          log_info "  ✓ $patch_name (applied)"
+        if git -C "./$target" apply --reverse --check "$abs_patch" 2>/dev/null; then
+          log_info "  ✓ $patch_name (already applied)"
         else
           log_error "  ✗ $patch_name (failed to apply)"
           return 1
@@ -296,7 +302,7 @@ apply_patches() {
 init() {
   log_info "Initializing repository..."
   $COMMAND west init -l config
-  $COMMAND west update -o=--depth=1 -n
+  $COMMAND west update -n
   apply_patches
   log_info "Initialization complete."
 }
@@ -304,7 +310,7 @@ init() {
 # Update the repo
 update() {
   log_info "Updating repository..."
-  $COMMAND west update -o=--depth=1 -n
+  $COMMAND west update -n
   apply_patches
   log_info "Update complete."
 }

@@ -50,9 +50,9 @@ manifest:
       revision: v0.3
     - name: zmk-nice-oled
       remote: mctechnology17
-      revision: main
+      revision: 46f824a # pinned — our patches target this commit
     - name: hammerbeam-slideshow
       remote: gpeye
-      revision: main
+      revision: 9c16436
   self:
     path: config
