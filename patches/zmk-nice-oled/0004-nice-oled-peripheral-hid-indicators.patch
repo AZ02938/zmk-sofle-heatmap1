@@ -1,0 +1,122 @@
+diff --git a/boards/shields/nice_oled/widgets/screen_peripheral.c b/boards/shields/nice_oled/widgets/screen_peripheral.c
+index 0a95054..a95679a 100644
+--- a/boards/shields/nice_oled/widgets/screen_peripheral.c
++++ b/boards/shields/nice_oled/widgets/screen_peripheral.c
+@@ -25,6 +25,12 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+ static void draw_peripheral_layer_status(lv_obj_t *canvas, const struct status_state *state);
+ #endif
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
++#include <zmk/hid_indicators.h>
++#include <zmk/events/hid_indicators_changed.h>
++static void draw_peripheral_hid_indicators(lv_obj_t *canvas, const struct status_state *state);
++#endif
++
+ static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
+ 
+ /**
+@@ -60,6 +66,9 @@ static void draw_canvas(lv_obj_t *widget, lv_color_t cbuf[], const struct status
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+     draw_peripheral_layer_status(canvas, state);
+ #endif
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
++    draw_peripheral_hid_indicators(canvas, state);
++#endif
+ 
+     // Rotate for horizontal display
+     rotate_canvas(canvas, cbuf);
+@@ -195,6 +204,70 @@ ZMK_SUBSCRIPTION(widget_layer_status, peripheral_layer_state_event);
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+ 
++/**
++ * HID indicators (Num/Caps/Scroll Lock, synced from central)
++ **/
++
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
++
++#define LED_NLCK 0x01
++#define LED_CLCK 0x02
++#define LED_SLCK 0x04
++
++static void draw_peripheral_hid_indicators(lv_obj_t *canvas, const struct status_state *state) {
++    lv_draw_label_dsc_t label_dsc;
++    init_label_dsc(&label_dsc, LVGL_FOREGROUND, &pixel_operator_mono_12, LV_TEXT_ALIGN_LEFT);
++
++    uint8_t ind = state->hid_indicators;
++    if (ind == 0) {
++        return;
++    }
++
++    char text[16] = {};
++    int pos = 0;
++    if (ind & LED_NLCK) {
++        pos += snprintf(text + pos, sizeof(text) - pos, "NUM ");
++    }
++    if (ind & LED_CLCK) {
++        pos += snprintf(text + pos, sizeof(text) - pos, "CAP ");
++    }
++    if (ind & LED_SLCK) {
++        snprintf(text + pos, sizeof(text) - pos, "SCR");
++    }
++
++    lv_canvas_draw_text(canvas, 0, 120, 68, &label_dsc, text);
++}
++
++struct hid_indicator_state {
++    uint8_t indicators;
++};
++
++static void set_hid_indicators(struct zmk_widget_screen *widget,
++                                struct hid_indicator_state state) {
++    widget->state.hid_indicators = state.indicators;
++    draw_canvas(widget->obj, widget->cbuf, &widget->state);
++}
++
++static void hid_indicator_update_cb(struct hid_indicator_state state) {
++    struct zmk_widget_screen *widget;
++    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
++        set_hid_indicators(widget, state);
++    }
++}
++
++static struct hid_indicator_state hid_indicator_get_state(const zmk_event_t *eh) {
++    struct zmk_hid_indicators_changed *ev = as_zmk_hid_indicators_changed(eh);
++    return (struct hid_indicator_state){
++        .indicators = ev ? ev->indicators : 0,
++    };
++}
++
++ZMK_DISPLAY_WIDGET_LISTENER(widget_hid_indicator_status, struct hid_indicator_state,
++                            hid_indicator_update_cb, hid_indicator_get_state)
++ZMK_SUBSCRIPTION(widget_hid_indicator_status, zmk_hid_indicators_changed);
++
++#endif // IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
++
+ /**
+  * Initialization
+  **/
+@@ -217,6 +290,9 @@ int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+     widget_layer_status_init();
+ #endif
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
++    widget_hid_indicator_status_init();
++#endif
+ 
+ #if IS_ENABLED(CONFIG_NICE_OLED_WIDGET_ANIMATION_PERIPHERAL_WPM)
+     zmk_widget_luna_init(&luna_widget, canvas);
+diff --git a/boards/shields/nice_oled/widgets/util.h b/boards/shields/nice_oled/widgets/util.h
+index 9824939..b6d0f88 100644
+--- a/boards/shields/nice_oled/widgets/util.h
++++ b/boards/shields/nice_oled/widgets/util.h
+@@ -63,6 +63,9 @@ struct status_state {
+     uint8_t layer_index;
+     char layer_name[16];
+ #endif
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
++    uint8_t hid_indicators;
++#endif
+ #endif
+ };
+ 
