@@ -29,3 +29,18 @@ if(CONFIG_SPLIT_LAYER_STATE_SYNC)
   zephyr_library_sources(src/peripheral_layer_state.c)
   zephyr_library_sources(src/peripheral_layer_event.c)
 endif()
+
+if(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+  if(NOT TARGET custom_rgb)
+    zephyr_library_named(custom_rgb)
+    zephyr_library_include_directories(
+      ${APPLICATION_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+  endif()
+  zephyr_library_sources(src/peripheral_last_keycode.c)
+  zephyr_library_sources(src/peripheral_last_keycode_event.c)
+  if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+    zephyr_library_sources(src/keycode_display.c)
+  endif()
+endif()

@@ -1,0 +1,249 @@
+diff --git a/app/include/zmk/split/bluetooth/uuid.h b/app/include/zmk/split/bluetooth/uuid.h
+index 91aa5821..40fb4363 100644
+--- a/app/include/zmk/split/bluetooth/uuid.h
++++ b/app/include/zmk/split/bluetooth/uuid.h
+@@ -21,3 +21,4 @@
+ #define ZMK_SPLIT_BT_SELECT_PHYS_LAYOUT_UUID ZMK_BT_SPLIT_UUID(0x00000005)
+ #define ZMK_SPLIT_BT_INPUT_EVENT_UUID ZMK_BT_SPLIT_UUID(0x00000006)
+ #define ZMK_SPLIT_BT_UPDATE_LAYER_STATE_UUID ZMK_BT_SPLIT_UUID(0x00000007)
++#define ZMK_SPLIT_BT_UPDATE_LAST_KEYCODE_UUID ZMK_BT_SPLIT_UUID(0x00000008)
+diff --git a/app/include/zmk/split/central.h b/app/include/zmk/split/central.h
+index 2eff8255..99f5f6f0 100644
+--- a/app/include/zmk/split/central.h
++++ b/app/include/zmk/split/central.h
+@@ -47,6 +47,12 @@ int zmk_split_central_update_layer_state(uint8_t layer_idx, const char *layer_na
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+ 
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
++int zmk_split_central_update_last_keycode(const char *name);
++
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+ 
+ int zmk_split_central_get_peripheral_battery_level(uint8_t source, uint8_t *level);
+diff --git a/app/include/zmk/split/transport/types.h b/app/include/zmk/split/transport/types.h
+index cf07a893..bd1c10fb 100644
+--- a/app/include/zmk/split/transport/types.h
++++ b/app/include/zmk/split/transport/types.h
+@@ -69,6 +69,9 @@ enum zmk_split_transport_central_command_type {
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+     ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAYER_STATE,
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAST_KEYCODE,
++#endif
+ } __packed;
+ 
+ struct zmk_split_transport_central_command {
+@@ -95,6 +98,11 @@ struct zmk_split_transport_central_command {
+             uint8_t layer_idx;
+             char layer_name[16];
+         } set_layer_state;
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++        struct {
++            char name[12];
++        } set_last_keycode;
+ #endif
+     } data;
+ } __packed;
+\ No newline at end of file
+diff --git a/app/src/split/bluetooth/central.c b/app/src/split/bluetooth/central.c
+index 16178ae5..30350273 100644
+--- a/app/src/split/bluetooth/central.c
++++ b/app/src/split/bluetooth/central.c
+@@ -40,6 +40,13 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+ #include <zmk/split/central.h>
+ #endif
+ 
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#include <zmk/events/keycode_state_changed.h>
++#if !IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
++#include <zmk/split/central.h>
++#endif
++#endif
++
+ static int start_scanning(void);
+ 
+ #define POSITION_STATE_DATA_LEN 16
+@@ -67,6 +74,9 @@ struct peripheral_slot {
+ #endif // IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+     uint16_t update_layer_state;
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    uint16_t update_last_keycode;
+ #endif
+     uint16_t selected_physical_layout_handle;
+     uint8_t position_state[POSITION_STATE_DATA_LEN];
+@@ -635,6 +645,12 @@ static uint8_t split_central_chrc_discovery_func(struct bt_conn *conn,
+             LOG_DBG("Found update layer state handle");
+             slot->update_layer_state = bt_gatt_attr_value_handle(attr);
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++        } else if (!bt_uuid_cmp(((struct bt_gatt_chrc *)attr->user_data)->uuid,
++                                BT_UUID_DECLARE_128(ZMK_SPLIT_BT_UPDATE_LAST_KEYCODE_UUID))) {
++            LOG_DBG("Found update last keycode handle");
++            slot->update_last_keycode = bt_gatt_attr_value_handle(attr);
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+         } else if (!bt_uuid_cmp(((struct bt_gatt_chrc *)attr->user_data)->uuid,
+                                 BT_UUID_BAS_BATTERY_LEVEL)) {
+@@ -1125,6 +1141,19 @@ void split_central_split_run_callback(struct k_work *work) {
+                 sizeof(payload_wrapper.cmd.data.set_layer_state), true);
+             break;
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++        case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAST_KEYCODE:
++            if (peripherals[payload_wrapper.source].update_last_keycode == 0) {
++                LOG_WRN("Last keycode handle not yet discovered");
++                break;
++            }
++            bt_gatt_write_without_response(
++                peripherals[payload_wrapper.source].conn,
++                peripherals[payload_wrapper.source].update_last_keycode,
++                &payload_wrapper.cmd.data.set_last_keycode,
++                sizeof(payload_wrapper.cmd.data.set_last_keycode), true);
++            break;
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+         default:
+             LOG_WRN("Unsupported wrapped central command type %d", payload_wrapper.cmd.type);
+             return;
+@@ -1199,6 +1228,16 @@ static int zmk_split_bt_central_listener_cb(const zmk_event_t *eh) {
+         const char *name = zmk_keymap_layer_name(layer);
+         zmk_split_central_update_layer_state(layer, name);
+     }
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    {
++        const struct zmk_keycode_state_changed *kev = as_zmk_keycode_state_changed(eh);
++        if (kev && kev->state) {
++            extern const char *keycode_display_name(uint16_t, uint32_t);
++            const char *name = keycode_display_name(kev->usage_page, kev->keycode);
++            zmk_split_central_update_last_keycode(name);
++        }
++    }
+ #endif
+     return ZMK_EV_EVENT_BUBBLE;
+ }
+@@ -1208,6 +1247,9 @@ ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_physical_layout_selection_changed);
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+ ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_layer_state_changed);
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_keycode_state_changed);
++#endif
+ 
+ static int split_central_bt_send_command(uint8_t source,
+                                          struct zmk_split_transport_central_command cmd) {
+@@ -1218,6 +1260,9 @@ static int split_central_bt_send_command(uint8_t source,
+     switch (cmd.type) {
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAYER_STATE:
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAST_KEYCODE:
+ #endif
+     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_HID_INDICATORS:
+     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_PHYSICAL_LAYOUT:
+diff --git a/app/src/split/bluetooth/service.c b/app/src/split/bluetooth/service.c
+index 4043765e..28f23885 100644
+--- a/app/src/split/bluetooth/service.c
++++ b/app/src/split/bluetooth/service.c
+@@ -135,6 +135,37 @@ static ssize_t split_svc_update_layer_state(struct bt_conn *conn, const struct b
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+ 
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
++struct last_keycode_payload {
++    char name[12];
++} __packed;
++
++extern void on_peripheral_last_keycode_changed(const char *name);
++
++static struct last_keycode_payload last_keycode = {0};
++
++static void split_svc_update_last_keycode_callback(struct k_work *work) {
++    LOG_DBG("Last keycode received: %s", last_keycode.name);
++    on_peripheral_last_keycode_changed(last_keycode.name);
++}
++
++static K_WORK_DEFINE(split_svc_update_last_keycode_work, split_svc_update_last_keycode_callback);
++
++static ssize_t split_svc_update_last_keycode(struct bt_conn *conn, const struct bt_gatt_attr *attr,
++                                             const void *buf, uint16_t len, uint16_t offset,
++                                             uint8_t flags) {
++    if (offset + len > sizeof(struct last_keycode_payload)) {
++        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
++    }
++    memcpy((uint8_t *)&last_keycode + offset, buf, len);
++    last_keycode.name[sizeof(last_keycode.name) - 1] = '\0';
++    k_work_submit(&split_svc_update_last_keycode_work);
++    return len;
++}
++
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
+ static uint8_t selected_phys_layout = 0;
+ 
+ static void split_svc_select_phys_layout_callback(struct k_work *work) {
+@@ -238,6 +269,11 @@ BT_GATT_SERVICE_DEFINE(
+                                BT_GATT_CHRC_WRITE_WITHOUT_RESP, BT_GATT_PERM_WRITE_ENCRYPT, NULL,
+                                split_svc_update_layer_state, NULL),
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++        BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(ZMK_SPLIT_BT_UPDATE_LAST_KEYCODE_UUID),
++                               BT_GATT_CHRC_WRITE_WITHOUT_RESP, BT_GATT_PERM_WRITE_ENCRYPT, NULL,
++                               split_svc_update_last_keycode, NULL),
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(ZMK_SPLIT_BT_SELECT_PHYS_LAYOUT_UUID),
+                            BT_GATT_CHRC_WRITE | BT_GATT_CHRC_READ,
+                            BT_GATT_PERM_WRITE_ENCRYPT | BT_GATT_PERM_READ_ENCRYPT,
+diff --git a/app/src/split/central.c b/app/src/split/central.c
+index 05e28abf..505f619b 100644
+--- a/app/src/split/central.c
++++ b/app/src/split/central.c
+@@ -184,6 +184,39 @@ int zmk_split_central_update_layer_state(uint8_t layer_idx, const char *layer_na
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+ 
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
++int zmk_split_central_update_last_keycode(const char *name) {
++    if (!active_transport || !active_transport->api ||
++        !active_transport->api->get_available_source_ids || !active_transport->api->send_command) {
++        return -ENODEV;
++    }
++
++    uint8_t source_ids[ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT];
++    int ret = active_transport->api->get_available_source_ids(source_ids);
++    if (ret < 0) {
++        return ret;
++    }
++
++    struct zmk_split_transport_central_command command =
++        (struct zmk_split_transport_central_command){
++            .type = ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAST_KEYCODE,
++        };
++    strncpy(command.data.set_last_keycode.name, name ? name : "",
++            sizeof(command.data.set_last_keycode.name) - 1);
++    command.data.set_last_keycode.name[sizeof(command.data.set_last_keycode.name) - 1] = '\0';
++
++    for (size_t i = 0; i < ret; i++) {
++        ret = active_transport->api->send_command(source_ids[i], command);
++        if (ret < 0) {
++            return ret;
++        }
++    }
++    return 0;
++}
++
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+ 
+ int zmk_split_central_get_peripheral_battery_level(uint8_t source, uint8_t *level) {

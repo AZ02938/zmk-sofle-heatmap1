@@ -44,3 +44,12 @@ config SPLIT_LAYER_STATE_SYNC
       to all peripherals via BLE. Enables the per-key layer color effect
       to show correct colors on the peripheral, and makes the layer name
       available for display widgets.
+
+config SPLIT_LAST_KEYCODE_SYNC
+    bool "Sync last pressed keycode name from central to peripherals"
+    depends on ZMK_SPLIT
+    default y if SPLIT_LAYER_STATE_SYNC
+    help
+      Sends the display name of the last pressed key from the central
+      half to all peripherals via BLE. Enables a "last key" widget on
+      peripheral displays — useful for learning new layouts.

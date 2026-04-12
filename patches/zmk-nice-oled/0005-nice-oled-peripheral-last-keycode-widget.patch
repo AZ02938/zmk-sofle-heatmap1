@@ -1,0 +1,107 @@
+diff --git a/boards/shields/nice_oled/widgets/screen_peripheral.c b/boards/shields/nice_oled/widgets/screen_peripheral.c
+index a95679a..17160d2 100644
+--- a/boards/shields/nice_oled/widgets/screen_peripheral.c
++++ b/boards/shields/nice_oled/widgets/screen_peripheral.c
+@@ -31,6 +31,13 @@ static void draw_peripheral_layer_status(lv_obj_t *canvas, const struct status_s
+ static void draw_peripheral_hid_indicators(lv_obj_t *canvas, const struct status_state *state);
+ #endif
+ 
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#include <peripheral_last_keycode.h>
++#include <peripheral_last_keycode_event.h>
++#include <fonts.h>
++static void draw_peripheral_last_keycode(lv_obj_t *canvas, const struct status_state *state);
++#endif
++
+ static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
+ 
+ /**
+@@ -69,6 +76,9 @@ static void draw_canvas(lv_obj_t *widget, lv_color_t cbuf[], const struct status
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
+     draw_peripheral_hid_indicators(canvas, state);
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    draw_peripheral_last_keycode(canvas, state);
++#endif
+ 
+     // Rotate for horizontal display
+     rotate_canvas(canvas, cbuf);
+@@ -268,6 +278,54 @@ ZMK_SUBSCRIPTION(widget_hid_indicator_status, zmk_hid_indicators_changed);
+ 
+ #endif // IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
+ 
++/**
++ * Last keycode (synced from central)
++ **/
++
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
++static void draw_peripheral_last_keycode(lv_obj_t *canvas, const struct status_state *state) {
++    if (state->last_keycode[0] == '\0') {
++        return;
++    }
++
++    lv_draw_label_dsc_t label_dsc;
++    init_label_dsc(&label_dsc, LVGL_FOREGROUND, &pixel_operator_mono_16, LV_TEXT_ALIGN_CENTER);
++
++    char text[12] = {};
++    strncpy(text, state->last_keycode, sizeof(text) - 1);
++    to_uppercase(text);
++
++    lv_canvas_draw_text(canvas, 0, 96, 68, &label_dsc, text);
++}
++
++struct last_keycode_state {
++    char name[12];
++};
++
++static void set_last_keycode(struct zmk_widget_screen *widget, struct last_keycode_state state) {
++    strncpy(widget->state.last_keycode, state.name, sizeof(widget->state.last_keycode) - 1);
++    widget->state.last_keycode[sizeof(widget->state.last_keycode) - 1] = '\0';
++    draw_canvas(widget->obj, widget->cbuf, &widget->state);
++}
++
++static void last_keycode_update_cb(struct last_keycode_state state) {
++    struct zmk_widget_screen *widget;
++    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_last_keycode(widget, state); }
++}
++
++static struct last_keycode_state last_keycode_get_state(const zmk_event_t *eh) {
++    struct last_keycode_state state = {};
++    strncpy(state.name, peripheral_last_keycode(), sizeof(state.name) - 1);
++    return state;
++}
++
++ZMK_DISPLAY_WIDGET_LISTENER(widget_last_keycode_status, struct last_keycode_state,
++                            last_keycode_update_cb, last_keycode_get_state)
++ZMK_SUBSCRIPTION(widget_last_keycode_status, peripheral_last_keycode_event);
++
++#endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++
+ /**
+  * Initialization
+  **/
+@@ -293,6 +351,9 @@ int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
+     widget_hid_indicator_status_init();
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    widget_last_keycode_status_init();
++#endif
+ 
+ #if IS_ENABLED(CONFIG_NICE_OLED_WIDGET_ANIMATION_PERIPHERAL_WPM)
+     zmk_widget_luna_init(&luna_widget, canvas);
+diff --git a/boards/shields/nice_oled/widgets/util.h b/boards/shields/nice_oled/widgets/util.h
+index b6d0f88..da7384a 100644
+--- a/boards/shields/nice_oled/widgets/util.h
++++ b/boards/shields/nice_oled/widgets/util.h
+@@ -66,6 +66,9 @@ struct status_state {
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
+     uint8_t hid_indicators;
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++    char last_keycode[12];
++#endif
+ #endif
+ };
+ 

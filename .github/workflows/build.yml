@@ -6,6 +6,134 @@ on:
       - "keymap-drawer/**"
 
 jobs:
-  build:
-    uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@main
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: set-matrix
+        run: |
+          # Parse build.yaml into a JSON matrix for the build job.
+          matrix=$(python3 -c "
+          import yaml, json, sys
+          with open('build.yaml') as f:
+              data = yaml.safe_load(f)
+          items = []
+          for entry in data.get('include', []):
+              board = entry.get('board', '')
+              shield = entry.get('shield', '')
+              snippet = entry.get('snippet', '')
+              cmake_args = entry.get('cmake-args', '')
+              name = entry.get('artifact-name', '')
+              if not name:
+                  name = f'{board}_{shield}' if shield else board
+              items.append({
+                  'board': board,
+                  'shield': shield,
+                  'snippet': snippet,
+                  'cmake_args': cmake_args,
+                  'artifact_name': name,
+              })
+          json.dump({'include': items}, sys.stdout)
+          ")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
+  build:
+    needs: matrix
+    runs-on: ubuntu-latest
+    container:
+      image: zmkfirmware/zmk-build-arm:4.1-branch
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache west modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            modules/
+            tools/
+            zephyr/
+            zmk/
+            zmk-nice-oled/
+            hammerbeam-slideshow/
+            nice-view-gem/
+            zmk-dongle-display/
+            zmk-nice-oled/
+            bootloader/
+          key: west-${{ hashFiles('config/west.yml') }}
+
+      - name: West init & update
+        run: |
+          west init -l config
+          west update -n
+
+      - name: Apply patches
+        run: |
+          for target_dir in patches/*/; do
+            [ -d "$target_dir" ] || continue
+            target=$(basename "$target_dir")
+            if [ ! -d "./$target" ]; then
+              echo "::warning::Target directory ./$target not found, skipping patches in $target/"
+              continue
+            fi
+            for patch_file in "$target_dir"*.patch; do
+              [ -e "$patch_file" ] || continue
+              patch_name=$(basename "$patch_file")
+              if git -C "./$target" apply --check "$patch_file" 2>/dev/null; then
+                git -C "./$target" apply "$patch_file"
+                echo "  ✓ $patch_name applied to $target/"
+              elif git -C "./$target" apply --reverse --check "$patch_file" 2>/dev/null; then
+                echo "  ✓ $patch_name already applied to $target/"
+              else
+                echo "::error::$patch_name failed to apply to $target/"
+                exit 1
+              fi
+            done
+          done
+
+      - name: Build firmware
+        run: |
+          ARGS="-d build/${{ matrix.artifact_name }} -p -b ${{ matrix.board }} -s zmk/app"
+          if [ -n "${{ matrix.snippet }}" ]; then
+            ARGS="$ARGS -S ${{ matrix.snippet }}"
+          fi
+          CMAKE_ARGS="-DZMK_CONFIG=$(pwd)/config -DBOARD_ROOT=$(pwd)"
+          if [ -n "${{ matrix.shield }}" ]; then
+            CMAKE_ARGS="$CMAKE_ARGS -DSHIELD=${{ matrix.shield }}"
+          fi
+          if [ -n "${{ matrix.cmake_args }}" ]; then
+            CMAKE_ARGS="$CMAKE_ARGS ${{ matrix.cmake_args }}"
+          fi
+          west build $ARGS -- $CMAKE_ARGS
+
+      - name: Collect artifact
+        run: |
+          mkdir -p artifacts
+          if [ -f "build/${{ matrix.artifact_name }}/zephyr/zmk.uf2" ]; then
+            cp "build/${{ matrix.artifact_name }}/zephyr/zmk.uf2" \
+               "artifacts/${{ matrix.artifact_name }}.uf2"
+          elif [ -f "build/${{ matrix.artifact_name }}/zephyr/zmk.bin" ]; then
+            cp "build/${{ matrix.artifact_name }}/zephyr/zmk.bin" \
+               "artifacts/${{ matrix.artifact_name }}.bin"
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: artifacts/
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge artifacts
+        uses: actions/upload-artifact/merge@v4
+        with:
+          name: firmware
+          pattern: eyelash_sofle_*
+          delete-merged: true
