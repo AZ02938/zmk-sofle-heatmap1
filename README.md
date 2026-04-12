@@ -1,184 +1,116 @@
-# Sofle v2 low-profile Wireless Mechanical Keyboard
+# Eyelash Sofle — Custom ZMK Firmware
 
-**🚨This repo has been archived in favor of [https://github.com/carlosedp/zmk-config](https://github.com/carlosedp/zmk-config) where I joined the configs for all my ZMK keyboards.**
+Custom ZMK firmware configuration for the Eyelash Sofle split wireless mechanical keyboard. Forked from [carlosedp/zmk-sofle](https://github.com/carlosedp/zmk-sofle) with additional features:
 
-This repo contains the ZMK firmware for the Sofle v2 low-profile wireless mechanical keyboard, which is an enhanced version of the original Sofle keyboard. The keyboard features a low-profile design, wireless connectivity, and a built-in display on the right-hand side.
+## What's Different From Upstream
 
-This repository supports both the left and right halves of the keyboard, as well as the central dongle that manages the wireless connection and displays battery status. The action that builds the firmware will have three artifacts: left, right and dongle firmwares and also the left/right firmwares for the standalone (no dongle) version of the keyboard.
+| Feature | Upstream | This Fork |
+|---------|----------|-----------|
+| **Per-key layer RGB** | Single-color underglow | LEDs change color based on the active layer (visual learning aid) |
+| **Heatmap RGB effect** | Not available | Keys glow cold-to-hot based on typing frequency (QMK-style with neighbor spread) |
+| **BT profile ↔ layer** | Manual switching | Macros couple BT profile selection with base layer switching |
+| **Layer name on peripheral** | Not shown | Right half display shows the active layer name, synced from central via BLE |
+| **Android layout** | Gallium | Third base layout |
+| **Peripheral display** | Animated gem | Clean status only (battery + connection + layer name) |
 
-![alt text](image.png)
+### How It Works
 
-This keyboard can be found on many vendors from AliExpress.
+Custom firmware code lives in `config/` as a Zephyr module. Changes to ZMK core and the zmk-nice-oled display module are maintained as patch files in `patches/`, applied automatically by the build script before each build. No forks to maintain — patches are small and rebased when upstream updates.
 
-## Documentation
+```
+config/
+├── src/rgb_perkey.c              # Per-key layer color effect
+├── src/rgb_heatmap.c             # Heatmap effect
+├── src/peripheral_layer_state.c  # Layer state synced from central
+├── include/rgb_perkey_map.h      # Layer → color mapping (editable)
+├── Kconfig                       # Feature flags
+└── zephyr/module.yml             # Zephyr module declaration
 
-- [ZMK Firmware](https://zmk.dev/docs)
+patches/
+├── zmk/
+│   ├── 0001-rgb-underglow-add-custom-effect-hooks.patch    # Hooks in RGB effect cycle
+│   └── 0002-split-sync-layer-state-to-peripherals.patch    # BLE layer state sync
+└── zmk-nice-oled/
+    └── 0003-nice-oled-peripheral-layer-name-widget.patch   # Layer name on peripheral display
+```
 
-## Building and Flashing
+## Build Targets
 
-All changes pushed to the repository trigger a build in GitHub Actions. You can download the latest firmware artifacts from the [Actions tab](https://github.com/carlosedp/zmk-sofle/actions/workflows/build.yml).
+| Artifact | Description |
+|----------|-------------|
+| `eyelash_sofle_dongle_central_dongle` | Central dongle (USB, ZMK Studio) |
+| `eyelash_sofle_dongle_peripheral_left` | Left half (dongle mode, Nice View) |
+| `eyelash_sofle_dongle_peripheral_right` | Right half (dongle mode, Nice View) |
+| `eyelash_sofle_standalone_central_left` | Left half (standalone, ZMK Studio) |
+| `eyelash_sofle_standalone_peripheral_right` | Right half (standalone, Nice View) |
+| `eyelash_sofle_*_settings_reset` | Settings reset firmware |
 
-Download the generated `.zip` file and extract the three `.bin` files. One is the settings reset firmware that can be used to reset the keyboard settings if needed (same for both sides). The other two files are the left and right keyboard firmwares.
+## Building
 
-Press switch inside the circular hole on the back of the keyboard to reset.
-
-Double clicking it will enter the Bootloader state. A drive will be shown in your computer where you can copy the corresponding `.bin` or `.uf2` file to flash the keyboard. Do this for both sides.
-
-The toggle switches on the top and bottom of the left and right keyboards are both turned to the outer side, which is the battery switch.
-
-If changing just the keymap or settings, flashing only one side (usually the left) is sufficient.
-
-## Building Locally
-
-### Quick Start with Build Script
-
-The easiest way to build the firmware locally is using the provided build script:
+Requires Podman or Docker.
 
 ```sh
-# Clone the repository
-git clone https://github.com/carlosedp/zmk-sofle.git
-cd zmk-sofle
-
-# Build all firmware (auto-initializes if needed)
+# Build all firmware (auto-initializes, applies patches)
 ./build_local.sh build
 
-# Or build specific targets
-./build_local.sh build_left
-./build_local.sh build_right
-./build_local.sh build_reset
-```
+# Build specific target
+./build_local.sh build eyelash_sofle_dongle_peripheral_right
 
-The firmware files will be located at:
-
-- `./build/eyelash_sofle_left/zephyr/zmk.uf2`
-- `./build/eyelash_sofle_right/zephyr/zmk.uf2`
-- `./build/settings_reset/zephyr/zmk.uf2`
-
-#### Build Script Features
-
-- **Auto-Initialization**: Automatically sets up west workspace and fetches dependencies
-- **Dynamic Configuration**: Reads build targets from `build.yaml` and dependencies from `config/west.yml`
-- **Incremental Builds**: Fast rebuilds with `INCREMENTAL=true ./build_local.sh build_left`
-- **Smart Cleaning**:
-  - `./build_local.sh clean` - Remove build artifacts only
-  - `./build_local.sh clean_all` - Remove all dependencies and build artifacts
-- **Artifact Management**: `./build_local.sh copy [destination]` - Copy all firmware files
-- **List Targets**: `./build_local.sh list` - Show all available build targets
-
-#### Build Script Commands
-
-```sh
-./build_local.sh init              # Initialize repository (west init + update)
-./build_local.sh update            # Update dependencies (west update)
-./build_local.sh list              # List all available build targets
-./build_local.sh build             # Build all firmware
-./build_local.sh build <target>    # Build specific target
-./build_local.sh clean [target]    # Clean build artifacts
-./build_local.sh clean_all         # Clean all west dependencies
-./build_local.sh gitignore         # Update .gitignore from west.yml
-./build_local.sh copy [dest]       # Copy artifacts (default: ./artifacts)
-./build_local.sh help              # Show detailed help
-```
-
-#### Environment Variables
-
-- `RUNTIME` - Container runtime (default: `podman`, can use `docker`)
-- `ZMK_IMAGE` - ZMK build image (default: `docker.io/zmkfirmware/zmk-build-arm:4.1-branch`)
-- `BUILD_CONFIG` - Build configuration file (default: `build.yaml`)
-- `INCREMENTAL` - Skip pristine builds for faster rebuilds (default: `false`)
-
-**Examples:**
-
-```sh
-# Use Docker instead of Podman
-RUNTIME=docker ./build_local.sh build
+# List all targets
+./build_local.sh list
 
 # Faster incremental rebuild during development
-INCREMENTAL=true ./build_local.sh build_left
+INCREMENTAL=true ./build_local.sh build eyelash_sofle_dongle_peripheral_right
 
-# Copy artifacts to custom location
-./build_local.sh copy ~/Desktop/firmware
-
-# Use custom build configuration
-BUILD_CONFIG=custom.yaml ./build_local.sh build
+# Copy artifacts
+./build_local.sh copy [destination]
 ```
 
-### Pairing with the Dongle
+Use `RUNTIME=docker` if you have Docker instead of Podman.
 
-When using the central dongle, the battery widget assigns the battery indicators from left to right, based on the sequence in which the keyboard halves are paired to the dongle.
+### Patches
 
-For split keyboards, it is essential to pair the left half first after flashing the dongle, followed by the right half. This ensures the correct mapping of battery status indicators and avoids swapped displays in the widget.
+Patches in `patches/<module>/` are applied automatically on `init`, `update`, and before every `build`. They are idempotent (already-applied patches are skipped). After running `west update`, patches are re-applied.
 
-The recommended procedure is as follows:
+## Flashing
 
-1. Switch off both keyboard halves.
-2. Flash the dongle
-3. Disconnect the dongle
-4. Flash the left half
-5. Flash the right half
-6. Reconnect the dongle
-7. Switch on the left half and wait until the battery indicator appears on dongle
-8. Switch on the right half
+Press the reset switch inside the circular hole on the back of the keyboard. Double-click to enter bootloader mode — a USB drive appears where you copy the corresponding `.uf2` file.
 
-### Manual Build (Advanced)
+### Dongle Pairing Order
 
-For manual control over the build process:
+When using the central dongle, pair the left half first, then the right half:
 
-```sh
-git clone https://github.com/carlosedp/zmk-sofle.git
-cd zmk-sofle
+1. Flash the dongle, disconnect it
+2. Flash both keyboard halves
+3. Reconnect the dongle
+4. Power on the left half, wait for the battery indicator
+5. Power on the right half
 
-podman run -it --rm --security-opt label=disable --workdir /zmk -v $(pwd):/zmk -v /tmp:/temp docker.io/zmkfirmware/zmk-build-arm:4.1-branch /bin/bash
+## Layers
 
-west init -l config
-west update
+| Layer | Name | Description |
+|-------|------|-------------|
+| 0 | Windows | QWERTY for Windows/Linux |
+| 1 | Win Fn | Function keys, navigation, RGB, mouse |
+| 2 | Mac | QWERTY with Mac modifiers |
+| 3 | Mac Fn | Mac function layer |
+| 4 | Android | Alternative layout for Android |
+| 5 | Android Fn | Android function layer |
+| 6 | Utils | BT profiles, system reset, bootloader |
 
-export "CMAKE_PREFIX_PATH=/zmk/zephyr:$CMAKE_PREFIX_PATH"
+## RGB Effects
 
-# Build left half
-west build -d ./build/left -p \
-  -b "eyelash_sofle_left" \
-  -s /zmk/zmk/app \
-  -S studio-rpc-usb-uart \
-  -- -DSHIELD="nice_view_gem" -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_STUDIO_LOCKING=n \
-  -DZMK_CONFIG="/zmk/config"
+Cycle through effects with `&rgb_ug RGB_EFF` on any Fn layer:
 
-# Build right half
-west build -d ./build/right -p \
-  -b "eyelash_sofle_right" \
-  -s /zmk/zmk/app \
-  -- -DSHIELD="nice_view_gem" \
-  -DZMK_CONFIG="/zmk/config"
+1. **Solid** — single color
+2. **Breathe** — pulsing brightness
+3. **Spectrum** — hue rotation
+4. **Swirl** — rainbow across LEDs
+5. **Per-key layer** (default) — color changes with active layer
+6. **Heatmap** — typing frequency visualization
 
-# Settings Reset
-west build -d ./build/settings_reset -p \
-  -b "nice_nano_v2" \
-  -s /zmk/zmk/app \
-  -- -DSHIELD="settings_reset" \
-  -DZMK_CONFIG="/zmk/config"
-```
+## Credits
 
-To flash the firmware, follow the same procedure as described in the "Building and Flashing" section above, using the generated `.uf2` files.
-
-## Update List
-
-- 2024/12/21
-  1. Added support for zmk-studio (just refresh the left hand to use).
-- 2024/10/24
-  1. Modified power supply mode to reduce power consumption.
-  2. Fixed the automatic shut-off feature for RGB power supply.
-- 2025/8/22
-  1. update the soft off.When you press the keys Q, S and Z simultaneously and hold them for 2 seconds, the keyboard will enter a deep sleep state and cannot be awakened by pressing the keys. This function can be used when carrying it outside. The activation method is to press the reset switch once.
-  2. This month, I also updated the ultra-thin versions of the corne and sofle cases. The frame and base plate have been thickened, and the opening of the reset switch has been adjusted, so that the reset switch can be easily pressed. At present, we are still conceptualizing how to design the shell with an inclined bracket.If you have carefully examined a PCB, you will notice that there are reserved interfaces for expansion IO. I wonder if anyone has been able to utilize them,I will try it！
-  3. The GIF animations on the right-hand keyboard screen have been removed, which will significantly reduce the powear consumption of the right-hand keyboard.
-
-> If your  sofle was updated before 2025/8/22, please update to the latest firmware.
->
-
-## Contact Me
-
-For 3D printed model files or any issues and malfunctions with the keyboard, please contact [380465425@qq.com](mailto:380465425@qq.com)
-
-## Sofle Keymap
-
-![Sofle键位图](keymap-drawer/eyelash_sofle.svg)
+- Original firmware: [carlosedp/zmk-sofle](https://github.com/carlosedp/zmk-sofle)
+- Display module: [mctechnology17/zmk-nice-oled](https://github.com/mctechnology17/zmk-nice-oled)
+- ZMK firmware: [zmkfirmware/zmk](https://github.com/zmkfirmware/zmk)
