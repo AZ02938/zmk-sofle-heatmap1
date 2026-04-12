@@ -1,0 +1,118 @@
+diff --git a/boards/shields/nice_oled/widgets/screen_peripheral.c b/boards/shields/nice_oled/widgets/screen_peripheral.c
+index 17160d2..04e41b0 100644
+--- a/boards/shields/nice_oled/widgets/screen_peripheral.c
++++ b/boards/shields/nice_oled/widgets/screen_peripheral.c
+@@ -38,6 +38,13 @@ static void draw_peripheral_hid_indicators(lv_obj_t *canvas, const struct status
+ static void draw_peripheral_last_keycode(lv_obj_t *canvas, const struct status_state *state);
+ #endif
+ 
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++#include <peripheral_typing_stats.h>
++#include <peripheral_typing_stats_event.h>
++#include <fonts.h>
++static void draw_peripheral_typing_stats(lv_obj_t *canvas, const struct status_state *state);
++#endif
++
+ static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
+ 
+ /**
+@@ -79,6 +86,9 @@ static void draw_canvas(lv_obj_t *widget, lv_color_t cbuf[], const struct status
+ #if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     draw_peripheral_last_keycode(canvas, state);
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    draw_peripheral_typing_stats(canvas, state);
++#endif
+ 
+     // Rotate for horizontal display
+     rotate_canvas(canvas, cbuf);
+@@ -326,6 +336,64 @@ ZMK_SUBSCRIPTION(widget_last_keycode_status, peripheral_last_keycode_event);
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+ 
++/**
++ * Typing statistics (synced from central)
++ **/
++
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
++static void draw_peripheral_typing_stats(lv_obj_t *canvas, const struct status_state *state) {
++    if (state->wpm == 0 && state->keystrokes == 0) {
++        return;
++    }
++
++    char text[16] = {};
++    /* WPM line */
++    lv_draw_label_dsc_t wpm_dsc;
++    init_label_dsc(&wpm_dsc, LVGL_FOREGROUND, &pixel_operator_mono_12, LV_TEXT_ALIGN_CENTER);
++    snprintf(text, sizeof(text), "%d WPM", state->wpm);
++    lv_canvas_draw_text(canvas, 0, 55, 68, &wpm_dsc, text);
++
++    /* Keystroke count line */
++    lv_draw_label_dsc_t keys_dsc;
++    init_label_dsc(&keys_dsc, LVGL_FOREGROUND, &pixel_operator_mono_8, LV_TEXT_ALIGN_CENTER);
++    if (state->keystrokes >= 10000) {
++        snprintf(text, sizeof(text), "%uk KEYS", (unsigned)(state->keystrokes / 1000));
++    } else {
++        snprintf(text, sizeof(text), "%u KEYS", (unsigned)state->keystrokes);
++    }
++    lv_canvas_draw_text(canvas, 0, 70, 68, &keys_dsc, text);
++}
++
++struct typing_stats_state {
++    uint8_t wpm;
++    uint32_t keystrokes;
++};
++
++static void set_typing_stats(struct zmk_widget_screen *widget, struct typing_stats_state state) {
++    widget->state.wpm = state.wpm;
++    widget->state.keystrokes = state.keystrokes;
++    draw_canvas(widget->obj, widget->cbuf, &widget->state);
++}
++
++static void typing_stats_update_cb(struct typing_stats_state state) {
++    struct zmk_widget_screen *widget;
++    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_typing_stats(widget, state); }
++}
++
++static struct typing_stats_state typing_stats_get_state(const zmk_event_t *eh) {
++    return (struct typing_stats_state){
++        .wpm = peripheral_typing_stats_wpm(),
++        .keystrokes = peripheral_typing_stats_keystrokes(),
++    };
++}
++
++ZMK_DISPLAY_WIDGET_LISTENER(widget_typing_stats_status, struct typing_stats_state,
++                            typing_stats_update_cb, typing_stats_get_state)
++ZMK_SUBSCRIPTION(widget_typing_stats_status, peripheral_typing_stats_event);
++
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
+ /**
+  * Initialization
+  **/
+@@ -354,6 +422,9 @@ int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
+ #if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     widget_last_keycode_status_init();
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    widget_typing_stats_status_init();
++#endif
+ 
+ #if IS_ENABLED(CONFIG_NICE_OLED_WIDGET_ANIMATION_PERIPHERAL_WPM)
+     zmk_widget_luna_init(&luna_widget, canvas);
+diff --git a/boards/shields/nice_oled/widgets/util.h b/boards/shields/nice_oled/widgets/util.h
+index da7384a..8a3a288 100644
+--- a/boards/shields/nice_oled/widgets/util.h
++++ b/boards/shields/nice_oled/widgets/util.h
+@@ -69,6 +69,10 @@ struct status_state {
+ #if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     char last_keycode[12];
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    uint8_t wpm;
++    uint32_t keystrokes;
++#endif
+ #endif
+ };
+ 

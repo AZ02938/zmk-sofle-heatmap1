@@ -1,0 +1,267 @@
+diff --git a/app/include/zmk/split/bluetooth/uuid.h b/app/include/zmk/split/bluetooth/uuid.h
+index 40fb4363..01bae4c1 100644
+--- a/app/include/zmk/split/bluetooth/uuid.h
++++ b/app/include/zmk/split/bluetooth/uuid.h
+@@ -22,3 +22,4 @@
+ #define ZMK_SPLIT_BT_INPUT_EVENT_UUID ZMK_BT_SPLIT_UUID(0x00000006)
+ #define ZMK_SPLIT_BT_UPDATE_LAYER_STATE_UUID ZMK_BT_SPLIT_UUID(0x00000007)
+ #define ZMK_SPLIT_BT_UPDATE_LAST_KEYCODE_UUID ZMK_BT_SPLIT_UUID(0x00000008)
++#define ZMK_SPLIT_BT_UPDATE_TYPING_STATS_UUID ZMK_BT_SPLIT_UUID(0x00000009)
+diff --git a/app/include/zmk/split/central.h b/app/include/zmk/split/central.h
+index 99f5f6f0..e276659f 100644
+--- a/app/include/zmk/split/central.h
++++ b/app/include/zmk/split/central.h
+@@ -53,6 +53,12 @@ int zmk_split_central_update_last_keycode(const char *name);
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+ 
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
++int zmk_split_central_update_typing_stats(uint8_t wpm, uint32_t keystrokes);
++
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+ 
+ int zmk_split_central_get_peripheral_battery_level(uint8_t source, uint8_t *level);
+diff --git a/app/include/zmk/split/transport/types.h b/app/include/zmk/split/transport/types.h
+index bd1c10fb..4abf7472 100644
+--- a/app/include/zmk/split/transport/types.h
++++ b/app/include/zmk/split/transport/types.h
+@@ -72,6 +72,9 @@ enum zmk_split_transport_central_command_type {
+ #if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAST_KEYCODE,
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_TYPING_STATS,
++#endif
+ } __packed;
+ 
+ struct zmk_split_transport_central_command {
+@@ -103,6 +106,12 @@ struct zmk_split_transport_central_command {
+         struct {
+             char name[12];
+         } set_last_keycode;
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++        struct {
++            uint8_t wpm;
++            uint32_t keystrokes;
++        } set_typing_stats;
+ #endif
+     } data;
+ } __packed;
+\ No newline at end of file
+diff --git a/app/src/split/bluetooth/central.c b/app/src/split/bluetooth/central.c
+index 30350273..87fc5429 100644
+--- a/app/src/split/bluetooth/central.c
++++ b/app/src/split/bluetooth/central.c
+@@ -47,6 +47,20 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+ #endif
+ #endif
+ 
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++#if IS_ENABLED(CONFIG_ZMK_WPM)
++#include <zmk/wpm.h>
++#include <zmk/events/wpm_state_changed.h>
++#endif
++#if !IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC) && !IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#include <zmk/split/central.h>
++#endif
++#if !IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#include <zmk/events/keycode_state_changed.h>
++#endif
++static uint32_t typing_stats_keystroke_count;
++#endif
++
+ static int start_scanning(void);
+ 
+ #define POSITION_STATE_DATA_LEN 16
+@@ -77,6 +91,9 @@ struct peripheral_slot {
+ #endif
+ #if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     uint16_t update_last_keycode;
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    uint16_t update_typing_stats;
+ #endif
+     uint16_t selected_physical_layout_handle;
+     uint8_t position_state[POSITION_STATE_DATA_LEN];
+@@ -651,6 +668,12 @@ static uint8_t split_central_chrc_discovery_func(struct bt_conn *conn,
+             LOG_DBG("Found update last keycode handle");
+             slot->update_last_keycode = bt_gatt_attr_value_handle(attr);
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++        } else if (!bt_uuid_cmp(((struct bt_gatt_chrc *)attr->user_data)->uuid,
++                                BT_UUID_DECLARE_128(ZMK_SPLIT_BT_UPDATE_TYPING_STATS_UUID))) {
++            LOG_DBG("Found update typing stats handle");
++            slot->update_typing_stats = bt_gatt_attr_value_handle(attr);
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+         } else if (!bt_uuid_cmp(((struct bt_gatt_chrc *)attr->user_data)->uuid,
+                                 BT_UUID_BAS_BATTERY_LEVEL)) {
+@@ -1154,6 +1177,19 @@ void split_central_split_run_callback(struct k_work *work) {
+                 sizeof(payload_wrapper.cmd.data.set_last_keycode), true);
+             break;
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++        case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_TYPING_STATS:
++            if (peripherals[payload_wrapper.source].update_typing_stats == 0) {
++                LOG_WRN("Typing stats handle not yet discovered");
++                break;
++            }
++            bt_gatt_write_without_response(
++                peripherals[payload_wrapper.source].conn,
++                peripherals[payload_wrapper.source].update_typing_stats,
++                &payload_wrapper.cmd.data.set_typing_stats,
++                sizeof(payload_wrapper.cmd.data.set_typing_stats), true);
++            break;
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
+         default:
+             LOG_WRN("Unsupported wrapped central command type %d", payload_wrapper.cmd.type);
+             return;
+@@ -1236,8 +1272,24 @@ static int zmk_split_bt_central_listener_cb(const zmk_event_t *eh) {
+             extern const char *keycode_display_name(uint16_t, uint32_t);
+             const char *name = keycode_display_name(kev->usage_page, kev->keycode);
+             zmk_split_central_update_last_keycode(name);
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++            typing_stats_keystroke_count++;
++#endif
++        }
++    }
++#elif IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    {
++        const struct zmk_keycode_state_changed *kev = as_zmk_keycode_state_changed(eh);
++        if (kev && kev->state) {
++            typing_stats_keystroke_count++;
+         }
+     }
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC) && IS_ENABLED(CONFIG_ZMK_WPM)
++    if (as_zmk_wpm_state_changed(eh)) {
++        uint8_t wpm = zmk_wpm_get_state();
++        zmk_split_central_update_typing_stats(wpm, typing_stats_keystroke_count);
++    }
+ #endif
+     return ZMK_EV_EVENT_BUBBLE;
+ }
+@@ -1247,9 +1299,12 @@ ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_physical_layout_selection_changed);
+ #if IS_ENABLED(CONFIG_SPLIT_LAYER_STATE_SYNC)
+ ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_layer_state_changed);
+ #endif
+-#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC) || IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
+ ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_keycode_state_changed);
+ #endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC) && IS_ENABLED(CONFIG_ZMK_WPM)
++ZMK_SUBSCRIPTION(zmk_split_bt_central, zmk_wpm_state_changed);
++#endif
+ 
+ static int split_central_bt_send_command(uint8_t source,
+                                          struct zmk_split_transport_central_command cmd) {
+@@ -1263,6 +1318,9 @@ static int split_central_bt_send_command(uint8_t source,
+ #endif
+ #if IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_LAST_KEYCODE:
++#endif
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++    case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_TYPING_STATS:
+ #endif
+     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_HID_INDICATORS:
+     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_PHYSICAL_LAYOUT:
+diff --git a/app/src/split/bluetooth/service.c b/app/src/split/bluetooth/service.c
+index 28f23885..da16d021 100644
+--- a/app/src/split/bluetooth/service.c
++++ b/app/src/split/bluetooth/service.c
+@@ -166,6 +166,37 @@ static ssize_t split_svc_update_last_keycode(struct bt_conn *conn, const struct
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+ 
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
++struct typing_stats_payload {
++    uint8_t wpm;
++    uint32_t keystrokes;
++} __packed;
++
++extern void on_peripheral_typing_stats_changed(uint8_t wpm, uint32_t keystrokes);
++
++static struct typing_stats_payload typing_stats = {0};
++
++static void split_svc_update_typing_stats_callback(struct k_work *work) {
++    LOG_DBG("Typing stats received: wpm=%d keys=%u", typing_stats.wpm, typing_stats.keystrokes);
++    on_peripheral_typing_stats_changed(typing_stats.wpm, typing_stats.keystrokes);
++}
++
++static K_WORK_DEFINE(split_svc_update_typing_stats_work, split_svc_update_typing_stats_callback);
++
++static ssize_t split_svc_update_typing_stats(struct bt_conn *conn, const struct bt_gatt_attr *attr,
++                                             const void *buf, uint16_t len, uint16_t offset,
++                                             uint8_t flags) {
++    if (offset + len > sizeof(struct typing_stats_payload)) {
++        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
++    }
++    memcpy((uint8_t *)&typing_stats + offset, buf, len);
++    k_work_submit(&split_svc_update_typing_stats_work);
++    return len;
++}
++
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
+ static uint8_t selected_phys_layout = 0;
+ 
+ static void split_svc_select_phys_layout_callback(struct k_work *work) {
+@@ -274,6 +305,11 @@ BT_GATT_SERVICE_DEFINE(
+                                BT_GATT_CHRC_WRITE_WITHOUT_RESP, BT_GATT_PERM_WRITE_ENCRYPT, NULL,
+                                split_svc_update_last_keycode, NULL),
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++        BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(ZMK_SPLIT_BT_UPDATE_TYPING_STATS_UUID),
++                               BT_GATT_CHRC_WRITE_WITHOUT_RESP, BT_GATT_PERM_WRITE_ENCRYPT, NULL,
++                               split_svc_update_typing_stats, NULL),
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
+     BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(ZMK_SPLIT_BT_SELECT_PHYS_LAYOUT_UUID),
+                            BT_GATT_CHRC_WRITE | BT_GATT_CHRC_READ,
+                            BT_GATT_PERM_WRITE_ENCRYPT | BT_GATT_PERM_READ_ENCRYPT,
+diff --git a/app/src/split/central.c b/app/src/split/central.c
+index 505f619b..f1bba6a3 100644
+--- a/app/src/split/central.c
++++ b/app/src/split/central.c
+@@ -217,6 +217,37 @@ int zmk_split_central_update_last_keycode(const char *name) {
+ 
+ #endif // IS_ENABLED(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
+ 
++#if IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
++int zmk_split_central_update_typing_stats(uint8_t wpm, uint32_t keystrokes) {
++    if (!active_transport || !active_transport->api ||
++        !active_transport->api->get_available_source_ids || !active_transport->api->send_command) {
++        return -ENODEV;
++    }
++
++    uint8_t source_ids[ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT];
++    int ret = active_transport->api->get_available_source_ids(source_ids);
++    if (ret < 0) {
++        return ret;
++    }
++
++    struct zmk_split_transport_central_command command =
++        (struct zmk_split_transport_central_command){
++            .type = ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_TYPING_STATS,
++            .data = {.set_typing_stats = {.wpm = wpm, .keystrokes = keystrokes}},
++        };
++
++    for (size_t i = 0; i < ret; i++) {
++        ret = active_transport->api->send_command(source_ids[i], command);
++        if (ret < 0) {
++            return ret;
++        }
++    }
++    return 0;
++}
++
++#endif // IS_ENABLED(CONFIG_SPLIT_TYPING_STATS_SYNC)
++
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+ 
+ int zmk_split_central_get_peripheral_battery_level(uint8_t source, uint8_t *level) {

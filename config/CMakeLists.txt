@@ -44,3 +44,26 @@ if(CONFIG_SPLIT_LAST_KEYCODE_SYNC)
     zephyr_library_sources(src/keycode_display.c)
   endif()
 endif()
+
+if(CONFIG_SPLIT_TYPING_STATS_SYNC)
+  if(NOT TARGET custom_rgb)
+    zephyr_library_named(custom_rgb)
+    zephyr_library_include_directories(
+      ${APPLICATION_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+  endif()
+  zephyr_library_sources(src/peripheral_typing_stats.c)
+  zephyr_library_sources(src/peripheral_typing_stats_event.c)
+endif()
+
+if(CONFIG_LAYER_AWARE_BACKLIGHT)
+  if(NOT TARGET custom_rgb)
+    zephyr_library_named(custom_rgb)
+    zephyr_library_include_directories(
+      ${APPLICATION_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+  endif()
+  zephyr_library_sources(src/layer_backlight.c)
+endif()

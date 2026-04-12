@@ -53,3 +53,21 @@ config SPLIT_LAST_KEYCODE_SYNC
       Sends the display name of the last pressed key from the central
       half to all peripherals via BLE. Enables a "last key" widget on
       peripheral displays — useful for learning new layouts.
+
+config SPLIT_TYPING_STATS_SYNC
+    bool "Sync typing statistics (WPM + keystroke count) to peripherals"
+    depends on ZMK_SPLIT
+    default y if SPLIT_LAST_KEYCODE_SYNC
+    help
+      Sends WPM and cumulative keystroke count from the central half
+      to all peripherals via BLE once per second while typing. Enables
+      a typing dashboard widget on peripheral displays.
+
+config LAYER_AWARE_BACKLIGHT
+    bool "Toggle PWM backlight per layer"
+    depends on ZMK_BACKLIGHT
+    default n
+    help
+      Turns the PWM backlight off on the base layer (0) and on for
+      any other active layer. Works on both central and peripheral
+      halves (peripheral requires SPLIT_LAYER_STATE_SYNC).
