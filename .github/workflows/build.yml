@@ -70,7 +70,7 @@ jobs:
           west init -l config
           west update -n
           west zephyr-export
-          
+
       - name: Apply patches
         run: |
           for target_dir in patches/*/; do
@@ -110,7 +110,11 @@ jobs:
             ARGS+=(-S "${{ matrix.snippet }}")
           fi
 
-          CMAKE_ARGS=("-DZMK_CONFIG=$(pwd)/config" "-DBOARD_ROOT=$(pwd)")
+          CMAKE_ARGS=(
+            "-DZMK_CONFIG=$(pwd)/config"
+            "-DBOARD_ROOT=$(pwd)"
+            "-DZMK_EXTRA_MODULES=$(pwd)/config"
+          )
 
           if [ -n "${{ matrix.shield }}" ]; then
             CMAKE_ARGS+=("-DSHIELD=${{ matrix.shield }}")
