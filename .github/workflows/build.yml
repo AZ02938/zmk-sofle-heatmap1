@@ -62,7 +62,6 @@ jobs:
             hammerbeam-slideshow/
             nice-view-gem/
             zmk-dongle-display/
-            zmk-nice-oled/
             bootloader/
           key: west-${{ hashFiles('config/west.yml') }}
 
@@ -76,17 +75,23 @@ jobs:
           for target_dir in patches/*/; do
             [ -d "$target_dir" ] || continue
             target=$(basename "$target_dir")
+
             if [ ! -d "./$target" ]; then
               echo "::warning::Target directory ./$target not found, skipping patches in $target/"
               continue
             fi
+
+            git -C "./$target" checkout -- .
+
             for patch_file in "$target_dir"*.patch; do
               [ -e "$patch_file" ] || continue
               patch_name=$(basename "$patch_file")
-              if git -C "./$target" apply --check "$patch_file" 2>/dev/null; then
-                git -C "./$target" apply "$patch_file"
+              abs_patch="$(pwd)/$patch_file"
+
+              if git -C "./$target" apply --check "$abs_patch"; then
+                git -C "./$target" apply "$abs_patch"
                 echo "  ✓ $patch_name applied to $target/"
-              elif git -C "./$target" apply --reverse --check "$patch_file" 2>/dev/null; then
+              elif git -C "./$target" apply --reverse --check "$abs_patch"; then
                 echo "  ✓ $patch_name already applied to $target/"
               else
                 echo "::error::$patch_name failed to apply to $target/"
@@ -96,19 +101,26 @@ jobs:
           done
 
       - name: Build firmware
+        shell: bash
         run: |
-          ARGS="-d build/${{ matrix.artifact_name }} -p -b ${{ matrix.board }} -s zmk/app"
+          ARGS=(-d "build/${{ matrix.artifact_name }}" -p -b "${{ matrix.board }}" -s zmk/app)
+
           if [ -n "${{ matrix.snippet }}" ]; then
-            ARGS="$ARGS -S ${{ matrix.snippet }}"
+            ARGS+=(-S "${{ matrix.snippet }}")
           fi
-          CMAKE_ARGS="-DZMK_CONFIG=$(pwd)/config -DBOARD_ROOT=$(pwd)"
+
+          CMAKE_ARGS=("-DZMK_CONFIG=$(pwd)/config" "-DBOARD_ROOT=$(pwd)")
+
           if [ -n "${{ matrix.shield }}" ]; then
-            CMAKE_ARGS="$CMAKE_ARGS -DSHIELD=${{ matrix.shield }}"
+            CMAKE_ARGS+=("-DSHIELD=${{ matrix.shield }}")
           fi
+
           if [ -n "${{ matrix.cmake_args }}" ]; then
-            CMAKE_ARGS="$CMAKE_ARGS ${{ matrix.cmake_args }}"
+            read -ra EXTRA_ARGS <<< "${{ matrix.cmake_args }}"
+            CMAKE_ARGS+=("${EXTRA_ARGS[@]}")
           fi
-          west build $ARGS -- $CMAKE_ARGS
+
+          west build "${ARGS[@]}" -- "${CMAKE_ARGS[@]}"
 
       - name: Collect artifact
         run: |
