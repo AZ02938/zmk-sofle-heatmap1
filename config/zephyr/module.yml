@@ -1,0 +1,4 @@
+name: sofle-custom
+build:
+  cmake: .
+  kconfig: Kconfig
