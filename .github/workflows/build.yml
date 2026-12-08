@@ -69,7 +69,8 @@ jobs:
         run: |
           west init -l config
           west update -n
-
+          west zephyr-export
+          
       - name: Apply patches
         run: |
           for target_dir in patches/*/; do
